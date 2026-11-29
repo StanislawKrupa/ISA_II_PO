@@ -1,0 +1,39 @@
+[project]
+name = "crack-seg"
+version = "0.1.0"
+description = "Klasyczna segmentacja i pomiar pęknięć na powierzchniach betonowych i asfaltowych"
+requires-python = ">=3.11"
+dependencies = [
+    "jinja2>=3.1.6",
+    "matplotlib>=3.11.2",
+    "numpy>=2.4.6",
+    "opencv-python-headless>=5.1.0.95",
+    "pandas>=3.1.1",
+    "scikit-image>=0.26.0",
+    "scipy>=1.17.1",
+    "tqdm>=4.70.1",
+]
+
+[dependency-groups]
+dev = [
+    "editables>=0.6",
+    "ipykernel>=7.4.0",
+    "jupyter>=1.1.1",
+    "pytest>=9.2.0",
+]
+
+[project.scripts]
+crackseg = "crackseg.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/crackseg"]
+# dokładny tryb edytowalny: .pth zawiera tylko "import", ścieżka jest w pliku .py (UTF-8)
+# -> działa mimo polskiego znaku "Ó" w ścieżce projektu (Python 3.11 czyta .pth w cp1250)
+dev-mode-exact = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

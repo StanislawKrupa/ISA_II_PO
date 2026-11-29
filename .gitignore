@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.pytest_cache/
+# dane i wyniki (duże pliki) – nie commitujemy
+data/raw/
+data/synthetic/
+results/
