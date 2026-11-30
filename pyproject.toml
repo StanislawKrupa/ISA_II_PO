@@ -19,6 +19,7 @@ dev = [
     "editables>=0.6",
     "ipykernel>=7.4.0",
     "jupyter>=1.1.1",
+    "kagglehub>=1.0.3",
     "pytest>=9.2.0",
 ]
 

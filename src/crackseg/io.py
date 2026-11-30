@@ -70,6 +70,25 @@ def load_mask(path: str | Path | None, shape: tuple[int, int] | None = None) -> 
     return mask
 
 
+def resize_max_side(img: np.ndarray, max_side: int | None, is_mask: bool = False):
+    """Zmniejsza obraz tak, by dłuższy bok miał ≤ ``max_side`` px. Zwraca (obraz, współczynnik).
+
+    Zdjęcia pełnej rozdzielczości (np. CRACK500, 2560×1440) mają pęknięcia szerokie na
+    dziesiątki pikseli; po zmniejszeniu pasują do skal filtrów (1–5 px).
+    """
+    h, w = img.shape[:2]
+    if not max_side or max(h, w) <= max_side:
+        return img, 1.0
+    f = max_side / max(h, w)
+    size = (max(1, round(w * f)), max(1, round(h * f)))
+    if is_mask:
+        # INTER_AREA + próg 0.5 zachowuje cienkie fragmenty lepiej niż NEAREST
+        out = cv2.resize(img.astype(np.float32), size, interpolation=cv2.INTER_AREA) >= 0.5
+    else:
+        out = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    return out, f
+
+
 @dataclass
 class Sample:
     """Jeden obraz testowy wraz z opcjonalnymi danymi referencyjnymi."""

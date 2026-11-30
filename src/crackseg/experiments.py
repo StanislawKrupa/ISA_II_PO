@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-from .io import Sample, imread, imwrite, load_mask
+from .io import Sample, imread, imwrite, load_mask, resize_max_side
 from .measure import measure_cracks
 from .metrics import error_map, prf_from_counts, segmentation_metrics
 from .pipeline import PipelineConfig, run_pipeline
@@ -17,29 +17,39 @@ from .visualize import comparison_figure, overlay, plot_metric_by_split
 
 
 def evaluate(samples: list[Sample], configs: dict[str, PipelineConfig], tol: float = 2.0,
-             vis_dir: str | Path | None = None, progress: bool = True) -> pd.DataFrame:
-    """Uruchamia każdą konfigurację na każdym obrazie. Zwraca tabelę: wiersz = (obraz, konfiguracja)."""
+             vis_dir: str | Path | None = None, progress: bool = True,
+             max_side: int | None = None) -> pd.DataFrame:
+    """Uruchamia każdą konfigurację na każdym obrazie. Zwraca tabelę: wiersz = (obraz, konfiguracja).
+
+    ``max_side`` – zmniejszenie obrazu i maski referencyjnej (dłuższy bok w px) przed
+    przetwarzaniem; skala mm/px i ręczne pomiary w px są odpowiednio przeliczane.
+    """
     rows = []
     it = tqdm(samples, desc="obrazy", disable=not progress)
     for s in it:
         img = imread(s.image)
         gt = load_mask(s.mask, img.shape[:2])
+        img, f = resize_max_side(img, max_side)
+        gt, _ = resize_max_side(gt, max_side, is_mask=True)
+        mm_per_px = s.mm_per_px / f if s.mm_per_px else None
+        px_scale = 1.0 if s.mm_per_px else f  # ręczne pomiary w px -> nowa rozdzielczość
         masks = {}
         for name, cfg in configs.items():
             res = run_pipeline(img, cfg)
             masks[name] = res.mask
             m = segmentation_metrics(res.mask, gt, tol)
-            _, summ, _ = measure_cracks(res.mask, s.mm_per_px)
+            _, summ, _ = measure_cracks(res.mask, mm_per_px)
             row = {"split": s.split, "image": s.name, "config": name, "method": cfg.method,
                    "has_crack": bool(gt.any()), **m, "time_s": res.total_time,
                    **{f"time_{k}": v for k, v in res.times.items()}, **summ}
             # błąd pomiaru względem pomiaru ręcznego (mm jeśli znana skala, inaczej px)
             unit = "mm" if s.mm_per_px else "px"
             if s.manual_length is not None:
-                row["length_err"] = summ[f"total_length_{unit}"] - s.manual_length
-                row["length_rel_err"] = row["length_err"] / s.manual_length if s.manual_length else np.nan
+                manual = s.manual_length * px_scale
+                row["length_err"] = summ[f"total_length_{unit}"] - manual
+                row["length_rel_err"] = row["length_err"] / manual if manual else np.nan
             if s.manual_width is not None:
-                row["width_err"] = summ[f"mean_width_{unit}"] - s.manual_width
+                row["width_err"] = summ[f"mean_width_{unit}"] - s.manual_width * px_scale
             rows.append(row)
 
             if vis_dir:
@@ -84,10 +94,11 @@ def summarize(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def sweep(samples: list[Sample], base: PipelineConfig, param: str, values: list, tol: float = 2.0) -> pd.DataFrame:
+def sweep(samples: list[Sample], base: PipelineConfig, param: str, values: list, tol: float = 2.0,
+          max_side: int | None = None) -> pd.DataFrame:
     """Analiza wpływu jednego parametru: dla każdej wartości liczy podsumowanie na każdym zbiorze."""
     configs = {f"{param}={v}": base.with_param(param, v) for v in values}
-    df = evaluate(samples, configs, tol)
+    df = evaluate(samples, configs, tol, max_side=max_side)
     summ = summarize(df)
     summ["param"] = param
     summ["value"] = summ["config"].str.split("=", n=1).str[1]

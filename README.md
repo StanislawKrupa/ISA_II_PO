@@ -89,6 +89,30 @@ Szkielet CSV z katalogów wygeneruje polecenie:
 `uv run crackseg make-split --images data/raw/CFD/image --masks data/raw/CFD/groundTruth --out data/splits/easy.csv --limit 10 --shuffle`.
 Potem ręcznie przypiszcie obrazy do poziomów trudności.
 
+### CRACK500 (Kaggle) – szybki start
+
+```bash
+uv run python scripts/get_crack500.py                         # pobranie + data/splits/crack500_test.csv (72 obrazy)
+uv run python scripts/get_crack500.py --split val --limit 25  # zbiór do strojenia parametrów
+uv run crackseg evaluate --splits data/splits/crack500_test.csv     --configs configs/crack500/*.json --max-side 640 --save-vis --out results/crack500_test
+```
+
+Zdjęcia CRACK500 mają 2560×1440 px, dlatego `--max-side 640` zmniejsza je razem z maskami.
+Parametry w [configs/crack500/](configs/crack500/) dobrano na podzbiorze **val** (25 obrazów).
+Na zbiorze **test** nie stroiliśmy niczego.
+
+Wyniki na teście CRACK500 (72 obrazy, 640 px, tolerancja 2 px, metryki micro):
+
+| metoda | Precision | Recall | F1 | IoU_tol | czas [s] |
+|---|---|---|---|---|---|
+| black-hat | 0.413 | 0.715 | **0.524** | 0.351 | 0.030 |
+| Frangi | 0.561 | 0.353 | 0.434 | 0.267 | 0.180 |
+| Gabor | 0.236 | 0.682 | 0.351 | 0.214 | 0.052 |
+| Sauvola | 0.101 | 0.910 | 0.181 | 0.094 | 0.078 |
+| Canny | 0.071 | 0.514 | 0.125 | 0.078 | 0.031 |
+
+Przed strojeniem (parametry domyślne) F1 wynosiło 0.36 dla black-hat i 0.20 dla Frangiego.
+
 ## Wyniki
 
 `evaluate` zapisuje w katalogu `--out`:

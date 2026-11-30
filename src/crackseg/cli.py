@@ -42,7 +42,7 @@ def _samples(paths):
 
 
 def cmd_segment(args):
-    from .io import imread, imwrite
+    from .io import imread, imwrite, resize_max_side
     from .measure import measure_cracks, mm_per_px_from_reference
     from .pipeline import run_pipeline
     from .visualize import annotate, overlay
@@ -53,9 +53,9 @@ def cmd_segment(args):
         scale = mm_per_px_from_reference(args.ref_px, args.ref_mm)
     out = Path(args.out)
     for path in args.images:
-        img = imread(path)
+        img, f = resize_max_side(imread(path), args.max_side)
         res = run_pipeline(img, cfg)
-        cracks, summ, skel = measure_cracks(res.mask, scale, args.min_length)
+        cracks, summ, skel = measure_cracks(res.mask, scale / f if scale else None, args.min_length)
         stem = Path(path).stem
         unit = "mm" if scale else "px"
         imwrite(out / f"{stem}_mask.png", res.mask)
@@ -74,8 +74,13 @@ def cmd_evaluate(args):
     from .experiments import evaluate, save_report, summarize
 
     methods = list(METHODS) if args.methods == ["all"] else args.methods
-    configs = ablation_configs(methods) if args.ablation else default_configs(methods)
-    df = evaluate(_samples(args.splits), configs, args.tol, Path(args.out) / "vis" if args.save_vis else None)
+    if args.configs:  # konfiguracje z plików JSON (nazwa = nazwa pliku)
+        configs = {Path(c).stem: PipelineConfig.from_dict(json.loads(Path(c).read_text(encoding="utf-8")))
+                   for c in args.configs}
+    else:
+        configs = ablation_configs(methods) if args.ablation else default_configs(methods)
+    df = evaluate(_samples(args.splits), configs, args.tol, Path(args.out) / "vis" if args.save_vis else None,
+                  max_side=args.max_side)
     summary = summarize(df)
     save_report(df, summary, args.out)
     cols = [c for c in ("split", "config", "precision_micro", "recall_micro", "f1_micro",
@@ -90,7 +95,7 @@ def cmd_sweep(args):
 
     cfg = _load_cfg(args)
     values = [_parse_value(v) for v in args.values]
-    res = sweep(_samples(args.splits), cfg, args.param, values, args.tol)
+    res = sweep(_samples(args.splits), cfg, args.param, values, args.tol, args.max_side)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     tag = f"{cfg.method}_{args.param.replace('.', '-')}"
@@ -138,13 +143,16 @@ def main(argv=None):
     s.add_argument("--mm-per-px", type=float, help="skala [mm/px]")
     s.add_argument("--ref-px", type=float, help="długość obiektu referencyjnego na zdjęciu [px]")
     s.add_argument("--ref-mm", type=float, help="rzeczywista długość obiektu referencyjnego [mm]")
+    s.add_argument("--max-side", type=int, help="zmniejsz obraz: dłuższy bok ≤ N px (np. 640 dla CRACK500)")
     s.add_argument("--min-length", type=float, default=0.0, help="pomiń pęknięcia krótsze niż [px]")
     s.set_defaults(func=cmd_segment)
 
     e = sub.add_parser("evaluate", help="porównanie metod na zbiorach testowych")
     e.add_argument("--splits", nargs="+", required=True, help="pliki CSV zbiorów (np. data/splits/easy.csv)")
     e.add_argument("--methods", nargs="+", default=["all"])
+    e.add_argument("--configs", nargs="+", help="pliki JSON konfiguracji, np. configs/crack500/*.json")
     e.add_argument("--tol", type=float, default=2.0)
+    e.add_argument("--max-side", type=int, help="zmniejsz obraz: dłuższy bok ≤ N px (np. 640 dla CRACK500)")
     e.add_argument("--ablation", action="store_true", help="warianty przetwarzania wstępnego")
     e.add_argument("--save-vis", action="store_true", help="zapisz nakładki, mapy błędów, porównania")
     e.add_argument("--out", default="results/evaluate")
@@ -156,6 +164,7 @@ def main(argv=None):
     w.add_argument("--param", required=True, help='np. "min_elongation", "preproc.clahe_clip", "method_params.ksizes"')
     w.add_argument("--values", nargs="+", required=True, help="wartości (JSON), np. 2 4 8 lub [11] [15] [21]")
     w.add_argument("--tol", type=float, default=2.0)
+    w.add_argument("--max-side", type=int, help="zmniejsz obraz: dłuższy bok ≤ N px (np. 640 dla CRACK500)")
     w.add_argument("--out", default="results/sweep")
     w.set_defaults(func=cmd_sweep)
 

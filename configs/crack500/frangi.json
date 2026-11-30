@@ -1,0 +1,27 @@
+{
+  "method": "frangi",
+  "method_params": {
+    "sigmas": [
+      2,
+      3,
+      4,
+      6
+    ]
+  },
+  "preproc": {
+    "illumination": "gaussian",
+    "illum_sigma": 25.0,
+    "clahe": true,
+    "clahe_clip": 2.0,
+    "clahe_tile": 8,
+    "median_ksize": 3
+  },
+  "threshold": "hysteresis",
+  "high": null,
+  "high_pct": 95,
+  "low_ratio": 0.7,
+  "min_area": 30,
+  "min_elongation": 5.0,
+  "min_length": 60,
+  "max_gap": 5.0
+}
