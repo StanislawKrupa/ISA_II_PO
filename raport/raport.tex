@@ -1,0 +1,950 @@
+% =====================================================================
+%  Sprawozdanie z projektu – Algorytmy przetwarzania obrazów
+%  Detekcja i pomiar pęknięć klasycznymi metodami przetwarzania obrazów
+%
+%  Kompilacja: pdfLaTeX (Overleaf: Menu -> Compiler -> pdfLaTeX).
+%  Wszystkie rysunki leżą w folderze  figures/  (wgraj go razem z plikiem).
+%  Nazwy plików rysunków:  figNN_opis.png  – NN = numer rysunku w raporcie.
+%  Rys. 1 (schemat potoku) jest rysowany w TikZ i nie wymaga pliku.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[polish]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\setlist{nosep,leftmargin=*}
+\definecolor{pwrblue}{HTML}{2E5A88}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,breaklines=true,
+        frame=single,rulecolor=\color{gray!50},backgroundcolor=\color{gray!5}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+% ---------------------------------------------------------------------
+\begin{document}
+
+% ======================= STRONA TYTUŁOWA =============================
+\begin{titlepage}
+\begin{minipage}[t]{0.55\textwidth}
+\textbf{Politechnika Wrocławska}\\
+Kierunek ISA, semestr II\\
+Algorytmy przetwarzania obrazów -- projekt
+\end{minipage}\hfill
+\begin{minipage}[t]{0.4\textwidth}\raggedleft
+Wrocław, grudzień 2026\\
+Prowadząca: dr inż. Aneta Górniak
+\end{minipage}
+
+\vspace{0.5cm}{\color{pwrblue}\rule{\textwidth}{0.8pt}}
+\vspace{3cm}
+
+\begin{center}
+{\Large\bfseries Sprawozdanie z projektu}\\[1.2cm]
+{\LARGE\bfseries\color{pwrblue}
+Detekcja i pomiar pęknięć na powierzchniach\\[0.2cm]
+betonowych i asfaltowych z wykorzystaniem\\[0.2cm]
+klasycznych metod przetwarzania obrazów}
+\end{center}
+
+\vspace{3cm}
+\begin{center}
+\begin{tabular}{ll}
+\multicolumn{2}{l}{\textbf{Skład grupy}}\\[0.1cm]
+Stanisław Krupa & nr albumu 254977\\
+Julia Budziszewska & nr albumu 267769
+\end{tabular}
+\end{center}
+
+\vfill
+{\color{pwrblue}\rule{\textwidth}{0.8pt}}
+\end{titlepage}
+
+% ============================ STRESZCZENIE ===========================
+\begin{abstract}
+\noindent
+W projekcie zaprojektowano i zaimplementowano program, który na podstawie zdjęcia
+powierzchni segmentuje pęknięcia (maska binarna), szacuje ich długość i szerokość oraz
+wizualizuje wynik na obrazie wejściowym. Główny moduł przetwarzania nie wykorzystuje sieci
+neuronowych. Porównano pięć metod zaplanowanych w notatce wstępnej (black-hat, filtr
+Frangiego, bank filtrów Gabora, Canny, Sauvola) oraz dwie dodatkowe metody z literatury
+(filtracja liniowymi elementami strukturalnymi wg Zany i Kleina oraz fuzję Frangi\,$\to$\,black-hat).
+Badania przeprowadzono na zbiorze syntetycznym (trzy poziomy trudności) i na rzeczywistym
+zbiorze CRACK500 (nawierzchnie asfaltowe; 329/25/72 obrazów w podziałach train/val/test).
+W trakcie badań wykryto, że ok.~15\% masek referencyjnych CRACK500 jest obróconych względem
+zdjęć; opracowano automatyczną kontrolę orientacji masek. Najlepszą pojedynczą metodą okazała
+się transformacja black-hat (F1\,=\,0{,}638 przy tolerancji 2\,px). Analiza błędów wykazała, że
+61\% fałszywych pikseli stanowią całe fałszywe obiekty (skupiska ziaren kruszywa), dlatego
+dodano etap klasyfikacji wykrytych obiektów; las losowy na ośmiu cechach geometrycznych
+i fotometrycznych podniósł F1 do \textbf{0{,}742} (precyzja z 0{,}53 do 0{,}73) przy czasie
+85\,ms na obraz.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ============================== 1. WSTĘP =============================
+\section{Wstęp}
+
+\subsection{Opis problemu}
+Pęknięcia są jednym z pierwszych objawów degradacji konstrukcji betonowych i nawierzchni
+drogowych, a ich ręczna inspekcja jest czasochłonna i subiektywna. Na zdjęciu pęknięcie to
+cienka (często 1--5\,px), wydłużona i ciemna struktura na teksturowanym tle. Detekcję utrudniają
+ziarna kruszywa, cienie, plamy, fugi i krawędzie płyt o podobnym kształcie, a także
+nierównomierne oświetlenie i perspektywa.
+
+\subsection{Cel i zakres projektu}
+Celem praktycznym jest program, który:
+\begin{enumerate}
+  \item segmentuje pęknięcia (maska binarna),
+  \item szacuje ich długość i szerokość w pikselach, a przy znanej skali w milimetrach,
+  \item wizualizuje wynik na obrazie wejściowym.
+\end{enumerate}
+Celem badawczym jest porównanie skuteczności klasycznych metod wzmacniania struktur liniowych
+oraz analiza wpływu parametrów i przetwarzania wstępnego.
+
+\paragraph{Założenia.} Zgodnie z notatką wstępną w głównym module przetwarzania nie używa się
+sieci neuronowych. Jedynym elementem uczenia maszynowego jest opcjonalny las losowy
+klasyfikujący wykryte obiekty (rozdz.~\ref{sec:obiekty}); jego dodanie jest rozszerzeniem
+względem notatki, wynikającym z analizy błędów.
+
+\paragraph{Zakres zrealizowany względem notatki.} Zrealizowano pełny potok, wszystkie
+zaplanowane metody i metryki oraz badania na zbiorze CRACK500 i zbiorze syntetycznym
+(łatwy/średni/trudny). Zbiorów CFD i DeepCrack, obrazów negatywnych z Kaggle oraz zdjęć
+własnych z pomiarem w mm nie zdążono jeszcze przebadać; potok jest na nie przygotowany
+(rozdz.~\ref{sec:ograniczenia}).
+
+% ============================== 2. DANE ==============================
+\section{Dane}
+
+\subsection{Zbiór syntetyczny}
+Na etapie budowy potoku, przed pozyskaniem danych rzeczywistych, wygenerowano zbiór syntetyczny
+(moduł \code{synthetic.py}). Tło to tekstura kruszywa (szum filtrowany gaussowsko w dwóch skalach),
+ciemne ziarna i gradient oświetlenia. Pęknięcie to losowy spacer o płynnie zmieniającym się
+kierunku i szerokości. Trzy poziomy trudności po 10 obrazów ($320\times480$\,px) różnią się
+ziarnistością tła, maksymalną szerokością pęknięcia i kontrastem
+(tab.~\ref{tab:synt_param}); dodatkowo wygenerowano obrazy bez pęknięć (negatywne).
+Zaletą zbioru syntetycznego jest dokładnie znana maska referencyjna.
+
+\begin{table}[H]
+\centering
+\caption{Parametry generatora obrazów syntetycznych.}
+\label{tab:synt_param}
+\begin{tabular}{lccc}
+\toprule
+Parametr & łatwy & średni & trudny \\
+\midrule
+amplituda tekstury tła & 10 & 18 & 26 \\
+maks. szerokość pęknięcia [px] & 5 & 4 & 3 \\
+liczba pęknięć & 1 & 2 & 2 \\
+głębokość (kontrast) pęknięcia & 80 & 60 & 40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Zbiór CRACK500}
+CRACK500~\cite{zhang2016,yang2019} zawiera zdjęcia nawierzchni asfaltowych wykonane telefonem
+z maskami referencyjnymi na poziomie pikseli. Zbiór pobrano z serwisu Kaggle (\code{kagglehub})
+skryptem \code{scripts/get\_crack500.py}, który tworzy pliki CSV dla oficjalnych podziałów.
+Wykorzystano: \textbf{train} -- 329 obrazów (wyłącznie do uczenia klasyfikatora obiektów),
+\textbf{val} -- 25 obrazów (strojenie parametrów), \textbf{test} -- 72 obrazy (raportowanie
+wyników). Parametrów nigdy nie dobierano na zbiorze testowym.
+
+Zdjęcia mają rozdzielczość $1440\times2560$ lub $2448\times3264$\,px. Na potrzeby przetwarzania
+dłuższy bok zmniejszano do 640\,px (interpolacja \code{INTER\_AREA}; maski -- uśrednienie
+powierzchniowe i próg 0{,}5). Wstępne testy wykazały, że przy 640\,px wyniki są lepsze niż przy
+1024\,px, a czas przetwarzania kilkukrotnie krótszy. Pęknięcia zajmują średnio 2{,}8\% pikseli
+obrazu (0{,}3--8{,}7\%), a mediana szerokości pęknięcia po zmniejszeniu wynosi ok.~5\,px
+(rys.~\ref{fig:statystyki}). Przykłady pokazano na rys.~\ref{fig:przyklady}.
+
+% === Rys. 2: figures/fig01_statystyki_zbioru.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig01_statystyki_zbioru.png}
+\caption{Statystyki zbioru testowego CRACK500: udział pikseli pęknięć w obrazie (lewy) i
+mediana szerokości pęknięcia po zmniejszeniu obrazu do 640\,px (prawy).}
+\label{fig:statystyki}
+\end{figure}
+
+% === Rys. 3: figures/fig02_przyklady_crack500.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig02_przyklady_crack500.png}
+\caption{Przykładowe obrazy zbioru CRACK500 (górny rząd) i nałożone maski referencyjne (dolny rząd).}
+\label{fig:przyklady}
+\end{figure}
+
+\subsection{Kontrola jakości danych -- obrócone maski referencyjne}
+\label{sec:orientacja}
+Podczas analizy najgorszych przypadków zauważono, że część masek referencyjnych nie pokrywa się
+ze zdjęciami. Okazało się, że maski są obrócone o $180^\circ$ (w jednym przypadku o $90^\circ$)
+względem zdjęć, a błąd występuje w samych plikach zbioru, nie w kodzie. Najbardziej
+prawdopodobna przyczyna: zdjęcia z telefonu miały znacznik orientacji EXIF, maski wykonano na
+obrazie obróconym zgodnie z tym znacznikiem, a przy ponownym zapisie zdjęć znacznik usunięto
+(obecnie nie ma go w żadnym pliku). Dodatkowo pierwsza wersja naszego kodu po cichu rozciągała
+maskę o innych proporcjach niż obraz (obrót o $90^\circ$) do wymiarów obrazu. Obecnie funkcja
+\code{load\_mask} zgłasza w takiej sytuacji błąd.
+
+\paragraph{Automatyczne wykrywanie.} Pęknięcie jest ciemną, cienką strukturą, więc średnia
+odpowiedź filtra black-hat pod poprawnie ułożoną maską jest wyraźnie wyższa niż średnia w całym
+obrazie. Dla każdej maski obliczano wskaźnik
+\begin{equation}
+  s(T) = \frac{\operatorname{mean}\{B(x) : x \in T(M)\}}{\operatorname{mean}\{B(x) : x \in \Omega\}},
+\end{equation}
+gdzie $B$ -- odpowiedź black-hat, $M$ -- maska, $T$ -- jedno z 8 przekształceń (tożsamość, obroty
+o $90^\circ$, $180^\circ$, $270^\circ$, odbicia, transpozycje), $\Omega$ -- cały obraz. Wybierano
+przekształcenie o największym $s$. Przypadek uznawano za niejednoznaczny, gdy $s_{\max}<1{,}2$
+lub stosunek dwóch najlepszych wyników był mniejszy niż $1{,}25$. Wynik zapisano w kolumnie
+\code{mask\_transform} plików CSV. Podsumowanie zawiera tab.~\ref{tab:orientacja}, a przykłady
+rys.~\ref{fig:maski_obrocone}.
+
+\begin{table}[H]
+\centering
+\caption{Wynik automatycznej kontroli orientacji masek CRACK500.}
+\label{tab:orientacja}
+\begin{tabular}{lrrrrrr}
+\toprule
+Podział & obrazów & poprawne & obrót $180^\circ$ & obrót $90^\circ$ & do przejrzenia & błędne [\%] \\
+\midrule
+train & 329 & 278 & 51 & 0 & 9 & 15{,}5 \\
+val   &  25 &  23 &  2 & 0 & 0 &  8{,}0 \\
+test  &  72 &  61 & 10 & 1 & 1 & 15{,}3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% === Rys. 4: figures/fig03_maski_obrocone.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig03_maski_obrocone.png}
+\caption{Przykłady obróconych masek CRACK500: zdjęcie (lewa kolumna), maska z pliku
+(środkowa; nie pokrywa się z pęknięciem) i maska po automatycznej korekcie (prawa).}
+\label{fig:maski_obrocone}
+\end{figure}
+
+Wszystkie dalsze wyniki liczono na maskach skorygowanych. Obrazy treningowe oznaczone do
+przejrzenia (9) pominięto przy uczeniu klasyfikatora obiektów. Bez korekty ta sama
+konfiguracja black-hat osiąga na zbiorze testowym F1\,=\,0{,}561 zamiast 0{,}637 (71 obrazów;
+maski obróconej o $90^\circ$ nie da się ocenić bez korekty).
+
+% ============================ 3. METODYKA ============================
+\section{Metodyka}
+
+\subsection{Schemat potoku}
+Potok przetwarzania przedstawiono na rys.~\ref{fig:schemat}. Każdy etap jest parametryzowany
+w obiekcie \code{PipelineConfig}, a konfiguracje zapisywane są w plikach JSON.
+
+% === Rys. 1: schemat potoku (TikZ – bez pliku graficznego) ===
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 4mm,
+  box/.style={draw=pwrblue, fill=pwrblue!8, rounded corners=2pt, align=center,
+              minimum height=1.25cm, text width=2.15cm, font=\footnotesize},
+  opt/.style={box, dashed, fill=gray!8, draw=gray},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, pwrblue}]
+\node[box] (in)  {Obraz\\wejściowy};
+\node[box, right=of in] (pre) {Przetw. wstępne\\{\scriptsize szarość, korekcja ośw., CLAHE, mediana}};
+\node[box, right=of pre] (enh) {Wzmocnienie\\{\scriptsize black-hat / Frangi / Gabor / \dots}};
+\node[box, right=of enh] (bin) {Binaryzacja\\{\scriptsize histereza\\(Otsu / percentyl)}};
+\node[box, below=9mm of bin] (post) {Post-processing\\{\scriptsize łączenie przerw, filtr długości i wydłużenia}};
+\node[opt, left=of post] (obj) {Klasyfikacja obiektów\\{\scriptsize reguła / las losowy}};
+\node[box, left=of obj] (meas) {Pomiar\\{\scriptsize szkielet, transf. odległości}};
+\node[box, left=of meas] (out) {Wynik\\{\scriptsize maska, tabela, wizualizacja}};
+\draw[arr] (in) -- (pre); \draw[arr] (pre) -- (enh); \draw[arr] (enh) -- (bin);
+\draw[arr] (bin) -- (post); \draw[arr] (post) -- (obj); \draw[arr] (obj) -- (meas);
+\draw[arr] (meas) -- (out);
+\end{tikzpicture}
+\caption{Schemat potoku segmentacji i pomiaru pęknięć. Etap klasyfikacji obiektów (linia
+przerywana) jest opcjonalny. Metody Canny, Sauvola i fuzja zwracają bezpośrednio maskę
+binarną i pomijają etap binaryzacji.}
+\label{fig:schemat}
+\end{figure}
+
+\subsection{Przetwarzanie wstępne}
+\begin{enumerate}
+  \item \textbf{Skala szarości} -- konwersja BGR$\to$Y.
+  \item \textbf{Korekcja nierównomiernego oświetlenia} -- obraz dzielony przez tło oszacowane
+        filtrem Gaussa o $\sigma=25$\,px, $I' = I \,/\, (G_\sigma * I)\cdot\overline{G_\sigma * I}$
+        (wariant alternatywny: tło z zamknięcia morfologicznego).
+  \item \textbf{CLAHE}~\cite{zuiderveld1994} -- wyrównanie histogramu z ograniczeniem kontrastu
+        (limit 2{,}0, siatka $8\times8$).
+  \item \textbf{Filtr medianowy} $3\times3$ -- usunięcie szumu impulsowego z zachowaniem krawędzi.
+\end{enumerate}
+
+\subsection{Metody wzmacniania struktur liniowych}
+Metody typu \emph{response} zwracają mapę odpowiedzi, normalizowaną do $[0,1]$ względem 99{,}5.
+percentyla; metody typu \emph{binary} zwracają od razu maskę.
+
+\paragraph{Black-hat (transformacja morfologiczna).} Różnica zamknięcia i obrazu,
+\begin{equation}
+  B(I) = (I \bullet S) - I,
+\end{equation}
+gdzie $S$ -- eliptyczny element strukturalny o średnicy $k$. Zamknięcie ,,zasypuje'' ciemne
+struktury węższe niż $S$, więc różnica wydobywa cienkie, ciemne obiekty. Dla kilku wartości $k$
+bierze się maksimum odpowiedzi. Parametr strojony: $k \in \{15, 25, 35\}$.
+
+\paragraph{Filtr Frangiego~\cite{frangi1998}.} Dla każdej skali $\sigma$ obliczana jest macierz
+Hessego obrazu wygładzonego, a z jej wartości własnych $|\lambda_1|\le|\lambda_2|$ miara
+\begin{equation}
+  V_\sigma = \exp\!\left(-\frac{R_B^2}{2\beta^2}\right)\left(1-\exp\!\left(-\frac{S^2}{2c^2}\right)\right),
+  \qquad R_B=\frac{\lambda_1}{\lambda_2},\; S=\sqrt{\lambda_1^2+\lambda_2^2},
+\end{equation}
+dla $\lambda_2>0$ (ciemne grzbiety), a odpowiedź końcowa to $\max_\sigma V_\sigma$
+(implementacja \code{skimage.filters.frangi}, $\beta=0{,}5$). Strojone skale:
+$\{1;1{,}5;2;3\}$ lub $\{2;3;4;6\}$.
+
+\paragraph{Bank filtrów Gabora.} Splot odwróconego obrazu z parzystymi jądrami Gabora o zerowej średniej dla 8 orientacji
+i 3 długości fali $\lambda$ ($\sigma=0{,}56\lambda$, współczynnik kształtu 0{,}5). Odpowiedź to
+maksimum po orientacjach i skalach. Strojone: $\lambda\in\{4,7,10\}$ lub $\{8,12,16\}$.
+
+\paragraph{Detektor Canny'ego~\cite{canny1986} (metoda bazowa).} Progi wyznaczane z percentyla
+modułu gradientu (górny -- 98. percentyl, dolny -- 0{,}4 górnego), następnie zamknięcie
+morfologiczne $3\times3$ łączące dwie krawędzie pęknięcia.
+
+\paragraph{Progowanie lokalne Sauvoli~\cite{sauvola2000} (metoda bazowa).} Próg
+$T(x)=m(x)\,[1+k(s(x)/R-1)]$ z lokalnej średniej $m$ i odchylenia $s$ w oknie $w\times w$,
+$k=0{,}2$. Strojone okno: $w\in\{25,51\}$.
+
+\paragraph{Filtracja liniowymi elementami strukturalnymi (Zana i Klein~\cite{zana2001}) --
+metoda dodatkowa.} Dla 12 orientacji $\theta$ wykonuje się zamknięcie odcinkiem o długości $L$
+i bierze minimum:
+\begin{equation}
+  C(I) = \min_\theta\, (I \bullet S_{L,\theta}), \qquad R = B\big(C(I)\big).
+\end{equation}
+Ciemne ziarno kruszywa (krótsze niż $L$ we wszystkich kierunkach) zostaje zasypane, a
+pęknięcie, wzdłuż którego mieści się odcinek, zostaje zachowane. Następnie stosuje się black-hat.
+Strojone: $L\in\{15,25\}$.
+
+\paragraph{Fuzja Frangi\,$\to$\,black-hat -- metoda dodatkowa.} Piksele o najwyższej
+odpowiedzi Frangiego (percentyl 99 lub 99{,}5) traktowane są jako ziarna, a maska powstaje przez
+rekonstrukcję morfologiczną (rozrost) ziaren wewnątrz czułej maski black-hat (próg histerezy
+z percentyla 95 lub 97). Łączy precyzję Frangiego z kompletnością black-hat.
+
+\subsection{Binaryzacja i post-processing}
+\paragraph{Binaryzacja z histerezą.} Próg górny
+$t_h=\max\big(t_{\text{Otsu}},\, P_{p}(R)\big)$, gdzie $P_p$ to $p$-ty percentyl mapy odpowiedzi
+($p\in\{95,98\}$), a $t_{\text{Otsu}}$ -- próg Otsu~\cite{otsu1979}; próg dolny $t_l=0{,}7\,t_h$. Sam próg Otsu okazał się zbyt niski dla map
+black-hat i Gabora: tło zajmuje ponad 95\% obrazu i histogram nie jest bimodalny, przez co
+precyzja wynosiła ok.~0{,}05.
+
+\paragraph{Post-processing.}
+\begin{enumerate}
+  \item \textbf{Łączenie przerw} -- końce szkieletu (piksele z jednym sąsiadem) leżące w odległości
+        $\le5$\,px od innego obiektu łączone są odcinkiem (wyszukiwanie drzewem k-d).
+  \item \textbf{Usuwanie obiektów} -- odrzucane są obiekty o polu $<30$\,px, wydłużeniu
+        $e = L_{sk}^2/A < 5$ ($L_{sk}$ -- długość szkieletu, $A$ -- pole) lub długości szkieletu
+        mniejszej niż \code{min\_length} (strojone: 25, 60, 100, 150\,px).
+\end{enumerate}
+
+\subsection{Klasyfikacja wykrytych obiektów}
+\label{sec:obiekty_metoda}
+Etap dodany po analizie błędów (rozdz.~\ref{sec:obiekty}). Każdy obiekt (spójna składowa maski,
+sąsiedztwo 8) opisywany jest ośmioma cechami (tab.~\ref{tab:cechy}).
+
+\begin{table}[H]
+\centering
+\caption{Cechy obiektów wykorzystywane w klasyfikacji.}
+\label{tab:cechy}
+\begin{tabular}{>{\ttfamily}l p{10cm}}
+\toprule
+\normalfont Cecha & Definicja \\
+\midrule
+length & długość szkieletu obiektu [px] \\
+resp\_mean & średnia odpowiedź filtra wzdłuż szkieletu \\
+resp\_p25 & 25. percentyl odpowiedzi wzdłuż szkieletu (czy cały obiekt jest ,,silny'') \\
+contrast & średnia jasność pierścienia 4\,px wokół obiektu minus średnia jasność obiektu \\
+width\_mean & pole / długość szkieletu $\approx$ średnia szerokość \\
+branch\_density & liczba punktów rozgałęzień na piksel szkieletu \\
+straightness & długość osi głównej elipsy bezwładności / długość szkieletu \\
+solidity & pole / pole otoczki wypukłej \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Obiekt uznaje się za pęknięcie, jeśli co najmniej 50\% jego pikseli leży nie dalej niż 2\,px od
+maski referencyjnej. Porównano dwa warianty:
+\begin{itemize}
+  \item \textbf{reguła} -- progi na dwóch cechach najlepiej rozdzielających klasy, dobrane
+        przeszukiwaniem siatki kwantyli na zbiorze val (kryterium: F1 pikselowe);
+  \item \textbf{las losowy}~\cite{breiman2001} -- 300 drzew, min. 3 próbki w liściu, wagi klas
+        zrównoważone, uczony na zbiorze train; próg prawdopodobieństwa (0{,}2--0{,}8) dobrany na val.
+        Podejście nawiązuje do CrackIT~\cite{oliveira2013} i CrackForest~\cite{shi2016}.
+\end{itemize}
+
+\subsection{Pomiar}
+\paragraph{Długość} -- ze szkieletu maski (\code{skimage.morphology.skeletonize}). Krok między
+sąsiadami w pionie lub poziomie ma długość 1, a po przekątnej $\sqrt2$:
+\begin{equation}
+  L = n_{\perp} + \sqrt{2}\,n_{\times},
+\end{equation}
+gdzie $n_\perp$, $n_\times$ -- liczby par sąsiednich pikseli szkieletu odpowiednio prostopadłych
+i ukośnych (bez podwójnego liczenia narożników).
+
+\paragraph{Szerokość} -- z euklidesowej transformaty odległości $D$ maski, odczytanej na szkielecie:
+$w(x) = 2D(x) - 1$ dla $x$ na szkielecie. Raportowana jest średnia i maksymalna szerokość każdego
+pęknięcia.
+
+\paragraph{Skala.} Przy obiekcie referencyjnym o znanej długości $\ell_{\text{mm}}$, zajmującym
+$\ell_{\text{px}}$ pikseli, $s=\ell_{\text{mm}}/\ell_{\text{px}}$ [mm/px], a wymiary w mm to
+iloczyn wymiarów w pikselach i $s$.
+
+\subsection{Metryki oceny}
+\label{sec:metryki}
+Ze względu na niepewność ręcznego obrysu stosowano tolerancję położenia $\tau=2$\,px. Niech
+$P$ -- maska wynikowa, $G$ -- referencja, $N_\tau(X)$ -- otoczenie $X$ o promieniu $\tau$
+(z transformaty odległości). Wtedy
+\begin{equation}
+  \text{Precision}=\frac{|P\cap N_\tau(G)|}{|P|},\qquad
+  \text{Recall}=\frac{|G\cap N_\tau(P)|}{|G|},\qquad
+  F_1=\frac{2\,\text{P}\,\text{R}}{\text{P}+\text{R}}.
+\end{equation}
+IoU z tolerancją: $\text{IoU}_\tau = TP/(TP+FP+FN)$, gdzie
+$TP=\tfrac12\big(|P\cap N_\tau(G)|+|G\cap N_\tau(P)|\big)$. Metryki agregowano w wariancie
+\emph{micro} (sumy liczników ze wszystkich obrazów -- wartość główna) i \emph{macro} (średnia
+z obrazów). Mierzono także średni czas przetwarzania obrazu (CPU, jeden wątek, obraz 640\,px)
+oraz, dla obrazów negatywnych, odsetek obrazów z fałszywym alarmem.
+
+\subsection{Protokół badań}
+\begin{enumerate}
+  \item \textbf{Eksp. 0} -- weryfikacja potoku na zbiorze syntetycznym (parametry domyślne).
+  \item \textbf{Eksp. 1} -- parametry domyślne (dobrane na danych syntetycznych), CRACK500 test.
+  \item \textbf{Eksp. 2} -- strojenie parametrów na CRACK500 val (100 konfiguracji).
+  \item \textbf{Eksp. 3} -- parametry dostrojone, CRACK500 test.
+  \item \textbf{Eksp. 4} -- ablacja przetwarzania wstępnego.
+  \item \textbf{Eksp. 5} -- klasyfikacja obiektów (reguła i las losowy).
+  \item \textbf{Eksp. 6} -- dokładność pomiaru długości i szerokości.
+  \item Analiza jakościowa najlepszych i najgorszych przypadków.
+\end{enumerate}
+
+% ========================== 4. IMPLEMENTACJA =========================
+\section{Implementacja}
+Program napisano w Pythonie 3.11 z bibliotekami OpenCV, scikit-image, NumPy, SciPy, pandas
+i Matplotlib; do lasu losowego użyto scikit-learn. Środowisko zarządzane jest narzędziem
+\code{uv}. Kod zorganizowano jako pakiet \code{crackseg} (tab.~\ref{tab:moduly}) z interfejsem
+wiersza poleceń i 22 testami jednostkowymi (\code{pytest}). Badania udokumentowano w notatnikach
+Jupyter: \code{notebooks/demo.ipynb} (dane syntetyczne) i \code{notebooks/demo\_realdata.ipynb}
+(CRACK500).
+
+\begin{table}[H]
+\centering
+\caption{Moduły pakietu \texttt{crackseg}.}
+\label{tab:moduly}
+\begin{tabular}{>{\ttfamily}l p{11cm}}
+\toprule
+\normalfont Moduł & Zawartość \\
+\midrule
+io.py & odczyt/zapis obrazów (odporny na znaki Unicode w ścieżce), wczytywanie masek z korektą orientacji, podziały CSV \\
+preprocessing.py & przetwarzanie wstępne \\
+methods.py & 7 metod segmentacji, rejestr \texttt{METHODS} \\
+postprocess.py & binaryzacja, łączenie przerw, filtracja obiektów \\
+objects.py & cechy obiektów, reguła, las losowy \\
+measure.py & pomiar długości i szerokości, skala mm/px \\
+metrics.py & metryki z tolerancją, mapa błędów TP/FP/FN \\
+pipeline.py & konfiguracja i uruchomienie potoku \\
+experiments.py & ewaluacja, przeszukiwanie parametrów, raporty CSV/\LaTeX \\
+datacheck.py & kontrola orientacji masek \\
+cli.py & interfejs: \texttt{segment}, \texttt{evaluate}, \texttt{sweep}, \texttt{make-split}, \texttt{synth} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Przykład użycia -- segmentacja i pomiar jednego zdjęcia z obiektem referencyjnym:
+\begin{lstlisting}
+uv run crackseg segment zdjecie.jpg --config configs/crack500/blackhat_rf.json \
+    --ref-px 412 --ref-mm 85.6 --max-side 640
+\end{lstlisting}
+
+Rys.~\ref{fig:potok} pokazuje kolejne etapy potoku na przykładowym obrazie testowym.
+
+% === Rys. 5: figures/fig04_potok_krok_po_kroku.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig04_potok_krok_po_kroku.png}
+\caption{Potok krok po kroku (black-hat, $k=25$): obraz wejściowy, obraz po przetwarzaniu
+wstępnym, mapa odpowiedzi black-hat, maska po binaryzacji, maska po post-processingu oraz mapa
+błędów (zielony -- TP, czerwony -- FP, niebieski -- FN). Dla tego obrazu: P\,=\,0{,}66,
+R\,=\,0{,}93, F1\,=\,0{,}77; czas całkowity 29\,ms.}
+\label{fig:potok}
+\end{figure}
+
+% ============================= 5. BADANIA ============================
+\section{Wyniki badań}
+
+\subsection{Eksperyment 0 -- dane syntetyczne}
+Na danych syntetycznych (rys.~\ref{fig:synt}, tab.~\ref{tab:synt}) black-hat, Frangi i Sauvola
+osiągają F1\,$\approx$\,1 na zbiorze łatwym. Ze wzrostem trudności przewagę utrzymuje black-hat
+(F1\,=\,0{,}84 na zbiorze trudnym), a Frangi i Sauvola tracą wyraźnie (0{,}63 i 0{,}52). Gabor
+z parametrami domyślnymi jest najsłabszy na zbiorze łatwym przy niskiej precyzji (0{,}43): reaguje także na teksturę tła. Na
+obrazach negatywnych większość metod generuje fałszywe alarmy; jedynie Sauvola nie wykrywa
+żadnych obiektów, ponieważ jednorodne tło nie daje lokalnego kontrastu ponad próg.
+
+% === Rys. 6: figures/fig05_syntetyczne_f1.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{fig05_syntetyczne_f1.png}
+\caption{Eksperyment 0: F1 (tolerancja 2\,px) na syntetycznych zbiorach łatwym, średnim i
+trudnym, parametry domyślne.}
+\label{fig:synt}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 0: F1 (micro) na danych syntetycznych, odsetek obrazów negatywnych
+z fałszywym alarmem i średni czas przetwarzania.}
+\label{tab:synt}
+\begin{tabular}{lccccc}
+\toprule
+Metoda & łatwy & średni & trudny & fałszywe alarmy & czas [ms] \\
+\midrule
+black-hat & 0{,}996 & \textbf{0{,}961} & \textbf{0{,}836} & 1{,}0 & 22 \\
+Frangi    & \textbf{0{,}998} & 0{,}939 & 0{,}630 & 0{,}6 & 206 \\
+Gabor     & 0{,}606 & 0{,}737 & 0{,}586 & 1{,}0 & 63 \\
+Canny     & 0{,}878 & 0{,}836 & 0{,}484 & 1{,}0 & 18 \\
+Sauvola   & 0{,}995 & 0{,}814 & 0{,}518 & \textbf{0{,}0} & 27 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Eksperyment 1 -- parametry domyślne (CRACK500 test)}
+Parametry dobrane na danych syntetycznych słabo przenoszą się na zdjęcia rzeczywiste
+(tab.~\ref{tab:domyslne}). Wszystkie metody mają niską precyzję (0{,}07--0{,}35): tekstura
+asfaltu daje wiele fałszywych detekcji. Najlepsze okazały się metody dodatkowe: filtracja
+liniowa Zany i Kleina (F1\,=\,0{,}50) i fuzja (0{,}49), czyli te, które z założenia tłumią
+izotropowe ziarna. Frangi z domyślnymi, małymi skalami wykrywa tylko fragmenty pęknięć (R\,=\,0{,}17).
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 1: parametry domyślne, CRACK500 test (72 obrazy), metryki micro,
+tolerancja 2\,px.}
+\label{tab:domyslne}
+\begin{tabular}{lcccccc}
+\toprule
+Metoda & Precision & Recall & F1 & IoU$_\tau$ & F1 macro & czas [ms] \\
+\midrule
+black-hat          & 0{,}307 & 0{,}629 & 0{,}413 & 0{,}263 & 0{,}437 & 29 \\
+Frangi             & 0{,}315 & 0{,}173 & 0{,}224 & 0{,}114 & 0{,}238 & 256 \\
+Gabor              & 0{,}157 & 0{,}657 & 0{,}253 & 0{,}153 & 0{,}274 & 56 \\
+Sauvola            & 0{,}095 & 0{,}968 & 0{,}174 & 0{,}091 & 0{,}187 & 78 \\
+Canny              & 0{,}068 & 0{,}565 & 0{,}121 & 0{,}075 & 0{,}138 & 33 \\
+filtracja liniowa  & 0{,}351 & 0{,}872 & \textbf{0{,}501} & \textbf{0{,}321} & \textbf{0{,}537} & 29 \\
+fuzja              & 0{,}346 & 0{,}822 & 0{,}487 & 0{,}316 & 0{,}492 & 213 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Eksperyment 2 -- strojenie parametrów (CRACK500 val)}
+Przeszukano siatkę 100 konfiguracji na zbiorze walidacyjnym (25 obrazów, czas 372\,s):
+parametr skali każdej metody, \code{min\_length} $\in\{25,60,100,150\}$\,px i percentyl progu
+górnego $p\in\{95,98\}$ (dla fuzji dodatkowo percentyl rozrostu). Wybrane konfiguracje
+zestawiono w tab.~\ref{tab:strojenie}.
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 2: parametry wybrane na zbiorze val i uzyskane F1 (val).}
+\label{tab:strojenie}
+\begin{tabular}{llccc}
+\toprule
+Metoda & parametr skali & \texttt{min\_length} & $p$ & F1 (val) \\
+\midrule
+black-hat          & $k=25$                         & 150 & 98 & \textbf{0{,}593} \\
+Frangi             & $\sigma\in\{2,3,4,6\}$         &  60 & 95 & 0{,}495 \\
+Gabor              & $\lambda\in\{8,12,16\}$        & 150 & 98 & 0{,}385 \\
+Sauvola            & $w=51$                         & 150 & -- & 0{,}187 \\
+Canny              & percentyl 98                   & 150 & -- & 0{,}128 \\
+filtracja liniowa  & $L=15$                         & 150 & 98 & 0{,}497 \\
+fuzja              & ziarna 99{,}5, rozrost 97      & 150 & -- & 0{,}580 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Obserwacje.}
+\begin{itemize}
+  \item O wynikach decydują dwa czynniki. Pierwszy to skala filtra dopasowana do szerokości
+        pęknięć: większe $k$, $\sigma$ i $\lambda$ niż na danych syntetycznych, bo mediana
+        szerokości wynosi ok.~5\,px. Drugi to agresywne usuwanie krótkich obiektów.
+  \item Dla większości metod najlepsze było \code{min\_length}\,=\,150\,px, czyli brzeg siatki
+        (rys.~\ref{fig:min_length}). Wzrost F1 nie jest jeszcze nasycony, więc szersza siatka
+        może dać dalszą poprawę.
+  \item Wyjątkiem jest Frangi, który ma najwyższą precyzję i najlepiej działa z łagodniejszym
+        filtrem długości (60\,px); większe \code{min\_length} usuwa u niego fragmenty
+        prawdziwych pęknięć.
+\end{itemize}
+
+% === Rys. 7: figures/fig06_strojenie_min_length.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{fig06_strojenie_min_length.png}
+\caption{Eksperyment 2: wpływ minimalnej długości obiektu na F1 (val); pozostałe parametry
+ustawione na najlepsze dla danej metody.}
+\label{fig:min_length}
+\end{figure}
+
+\subsection{Eksperyment 3 -- parametry dostrojone (CRACK500 test)}
+Wyniki na zbiorze testowym (tab.~\ref{tab:dostrojone}) są zbliżone do wyników walidacyjnych,
+co świadczy o braku przeuczenia parametrów. Strojenie poprawiło wszystkie metody; największy
+zysk ma Frangi (+0{,}273), a black-hat zyskał +0{,}225 i jest najlepszą pojedynczą metodą
+(F1\,=\,0{,}638), a zarazem najszybszą (34\,ms). Frangi ma najwyższą precyzję (0{,}64), ale
+najniższy recall spośród metod wzmacniania (0{,}41). Metody bazowe pozostają daleko w tyle.
+Rozkład F1 na poszczególnych obrazach (rys.~\ref{fig:boxplot}) jest szeroki: dla każdej metody
+istnieją obrazy z F1 bliskim 0.
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 3: parametry dostrojone na val, CRACK500 test (72 obrazy). $\Delta$F1 --
+zmiana względem parametrów domyślnych.}
+\label{tab:dostrojone}
+\begin{tabular}{lccccccc}
+\toprule
+Metoda & Precision & Recall & F1 & $\Delta$F1 & IoU$_\tau$ & F1 macro & czas [ms] \\
+\midrule
+black-hat          & 0{,}534 & 0{,}792 & \textbf{0{,}638} & +0{,}225 & \textbf{0{,}465} & \textbf{0{,}635} & 34 \\
+Frangi             & \textbf{0{,}639} & 0{,}407 & 0{,}497 & +0{,}273 & 0{,}318 & 0{,}497 & 209 \\
+Gabor              & 0{,}285 & 0{,}751 & 0{,}413 & +0{,}160 & 0{,}261 & 0{,}448 & 60 \\
+Sauvola            & 0{,}114 & \textbf{0{,}969} & 0{,}205 & +0{,}031 & 0{,}106 & 0{,}252 & 88 \\
+Canny              & 0{,}077 & 0{,}518 & 0{,}135 & +0{,}014 & 0{,}084 & 0{,}185 & 35 \\
+filtracja liniowa  & 0{,}425 & 0{,}822 & 0{,}560 & +0{,}059 & 0{,}377 & 0{,}593 & 31 \\
+fuzja              & 0{,}470 & 0{,}772 & 0{,}584 & +0{,}097 & 0{,}407 & 0{,}581 & 238 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% === Rys. 8: figures/fig07_f1_na_obraz_boxplot.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{fig07_f1_na_obraz_boxplot.png}
+\caption{Eksperyment 3: rozkład F1 na pojedynczych obrazach testowych (parametry dostrojone).}
+\label{fig:boxplot}
+\end{figure}
+
+\subsection{Eksperyment 4 -- wpływ przetwarzania wstępnego}
+Dla dwóch najlepszych metod z mapą odpowiedzi (black-hat, Frangi) wyłączano kolejno kroki
+przetwarzania wstępnego (tab.~\ref{tab:ablacja}, rys.~\ref{fig:ablacja}).
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 4: F1 (test) przy wyłączeniu poszczególnych kroków przetwarzania wstępnego.}
+\label{tab:ablacja}
+\begin{tabular}{lcc}
+\toprule
+Wariant & black-hat & Frangi \\
+\midrule
+pełne przetwarzanie wstępne & \textbf{0{,}638} & 0{,}497 \\
+bez korekcji oświetlenia    & 0{,}605 & 0{,}459 \\
+bez CLAHE                   & 0{,}556 & \textbf{0{,}541} \\
+bez filtru medianowego      & 0{,}495 & 0{,}489 \\
+bez przetwarzania wstępnego & 0{,}364 & 0{,}516 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% === Rys. 9: figures/fig08_ablacja_przetw_wstepnego.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{fig08_ablacja_przetw_wstepnego.png}
+\caption{Eksperyment 4: wpływ kroków przetwarzania wstępnego na F1 (test).}
+\label{fig:ablacja}
+\end{figure}
+
+\paragraph{Obserwacje.}
+\begin{itemize}
+  \item Black-hat silnie zależy od przetwarzania wstępnego: bez niego F1 spada z 0{,}64 do 0{,}36.
+        Najwięcej daje filtr medianowy, który usuwa drobne ciemne punkty tekstury, inaczej
+        wzmacniane przez black-hat.
+  \item Frangi działa lepiej bez CLAHE (0{,}54 wobec 0{,}50): CLAHE wzmacnia lokalny kontrast
+        tekstury, a filtr Hessego reaguje na nią jak na struktury rurkowe. Przetwarzanie wstępne
+        trzeba więc dobierać do metody, a nie stosować jednakowo.
+\end{itemize}
+
+\subsection{Eksperyment 5 -- klasyfikacja wykrytych obiektów}
+\label{sec:obiekty}
+\paragraph{Analiza źródeł błędów.} Fałszywe piksele (FP) black-hat na zbiorze val rozdzielono na
+dwie grupy. \textbf{61\%} należy do obiektów, które w ogóle nie dotykają pęknięcia (całe fałszywe
+obiekty, głównie skupiska ciemnych ziaren kruszywa), a 39\% to odgałęzienia i poszerzenie przy
+prawdziwym pęknięciu. Dominującej grupy błędów nie usunie kolejny filtr pikselowy, ale można ją
+odrzucić, klasyfikując całe obiekty.
+
+\paragraph{Rozdzielczość cech.} Na zbiorze val wykryto 175 obiektów, w tym 71 pęknięć. Siłę
+rozdzielania klas przez każdą cechę zmierzono polem pod krzywą ROC (AUC, ze statystyki
+Manna--Whitneya; tab.~\ref{tab:auc}, rys.~\ref{fig:scatter}). Pęknięcia są szersze, mają
+silniejszą i bardziej jednorodną odpowiedź filtra, są prostsze i bardziej kontrastowe od
+fałszywych obiektów.
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 5: zdolność cech do rozdzielania pęknięć od fałszywych obiektów (val).}
+\label{tab:auc}
+\begin{tabular}{>{\ttfamily}lccc}
+\toprule
+\normalfont Cecha & AUC & mediana -- pęknięcie & mediana -- fałszywy obiekt \\
+\midrule
+width\_mean     & 0{,}891 & 4{,}02  & 3{,}33  \\
+resp\_mean      & 0{,}884 & 0{,}843 & 0{,}782 \\
+straightness    & 0{,}834 & 0{,}430 & 0{,}302 \\
+contrast        & 0{,}812 & 87{,}2  & 68{,}6  \\
+resp\_p25       & 0{,}806 & 0{,}754 & 0{,}706 \\
+branch\_density & 0{,}737 & 0{,}270 & 0{,}317 \\
+solidity        & 0{,}653 & 0{,}332 & 0{,}379 \\
+length          & 0{,}642 & 385     & 264     \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% === Rys. 10: figures/fig09_cechy_obiektow_scatter.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\textwidth]{fig09_cechy_obiektow_scatter.png}
+\caption{Eksperyment 5: obiekty wykryte na zbiorze val w przestrzeni dwóch najlepszych cech
+(średnia szerokość, średnia odpowiedź filtra). Niebieski -- pęknięcia, czerwony -- fałszywe
+obiekty; rozmiar punktu jest proporcjonalny do długości obiektu.}
+\label{fig:scatter}
+\end{figure}
+
+\paragraph{Reguła.} Najlepsza reguła dobrana na val:
+\code{width\_mean}\,$\ge$\,3{,}61\,px oraz \code{resp\_mean}\,$\ge$\,0{,}758 (F1 val: 0{,}593\,$\to$\,0{,}713).
+
+\paragraph{Las losowy.} Uczono go na 1921 obiektach (w tym 770 pęknięć) z 320 obrazów
+treningowych; zebranie cech trwało 40\,s. Optymalny próg prawdopodobieństwa na val wyniósł
+0{,}5 (F1 val\,=\,0{,}737). Ważność cech (rys.~\ref{fig:waznosc}) potwierdza analizę AUC:
+dominują średnia odpowiedź filtra, średnia szerokość i prostoliniowość.
+
+% === Rys. 11: figures/fig10_waznosc_cech_rf.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\textwidth]{fig10_waznosc_cech_rf.png}
+\caption{Eksperyment 5: ważność cech w lesie losowym (średni spadek nieczystości Giniego).}
+\label{fig:waznosc}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 5: wpływ klasyfikacji obiektów na wyniki black-hat, CRACK500 test.}
+\label{tab:obiekty}
+\begin{tabular}{lcccccc}
+\toprule
+Konfiguracja & Precision & Recall & F1 & IoU$_\tau$ & F1 macro & czas [ms] \\
+\midrule
+black-hat                & 0{,}534 & \textbf{0{,}792} & 0{,}638 & 0{,}465 & 0{,}635 & 38 \\
+black-hat + reguła       & 0{,}706 & 0{,}730 & 0{,}718 & 0{,}560 & 0{,}664 & 46 \\
+black-hat + las losowy   & \textbf{0{,}732} & 0{,}753 & \textbf{0{,}742} & \textbf{0{,}590} & \textbf{0{,}700} & 85 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Na zbiorze testowym (tab.~\ref{tab:obiekty}) klasyfikacja obiektów podnosi precyzję
+z 0{,}53 do 0{,}71--0{,}73 kosztem niewielkiego spadku recall. Las losowy daje F1\,=\,0{,}742,
+o 0{,}104 więcej niż sam black-hat. Reguła z dwoma progami osiąga 0{,}718, czyli niemal tyle
+samo, a jest prostsza w interpretacji i nie wymaga zbioru treningowego.
+
+\subsection{Eksperyment 6 -- dokładność pomiaru}
+Zbiór CRACK500 nie zawiera pomiarów ręcznych, dlatego za odniesienie przyjęto pomiar wykonany
+tym samym algorytmem na masce referencyjnej. Eksperyment pokazuje zatem, jak błędy segmentacji
+przenoszą się na pomiar (tab.~\ref{tab:pomiar}, rys.~\ref{fig:pomiar}).
+
+\begin{table}[H]
+\centering
+\caption{Eksperyment 6: błąd pomiaru łącznej długości (względny) i średniej szerokości
+(bezwzględny) względem pomiaru na masce referencyjnej, CRACK500 test; mediany po obrazach.}
+\label{tab:pomiar}
+\begin{tabular}{lcccc}
+\toprule
+\multirow{2}{*}{Konfiguracja} & \multicolumn{2}{c}{Długość [\%]} & \multicolumn{2}{c}{Szerokość [px]} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+ & błąd & $|$błąd$|$ & błąd & $|$błąd$|$ \\
+\midrule
+black-hat              & +132{,}9 & 132{,}9 & $-$1{,}61 & 1{,}61 \\
+Frangi                 & +15{,}1  & \textbf{35{,}7} & $-$2{,}84 & 2{,}84 \\
+black-hat + las losowy & +65{,}7  & 71{,}2 & $-$1{,}61 & \textbf{1{,}61} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% === Rys. 12: figures/fig11_dokladnosc_pomiaru.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig11_dokladnosc_pomiaru.png}
+\caption{Eksperyment 6: łączna długość (lewy) i średnia szerokość (prawy) z segmentacji
+względem pomiaru na masce referencyjnej. Linia przerywana -- zgodność idealna.}
+\label{fig:pomiar}
+\end{figure}
+
+\paragraph{Obserwacje.}
+\begin{itemize}
+  \item Łączna długość jest silnie przeszacowana dla black-hat (mediana +133\%), bo każdy
+        fałszywy obiekt dodaje swoją długość szkieletu. Klasyfikacja obiektów zmniejsza ten błąd
+        o połowę (+66\%). Najdokładniejszy jest Frangi dzięki najwyższej precyzji.
+  \item Szerokość jest systematycznie niedoszacowana (o 1{,}6--2{,}8\,px), a dla szerokich
+        pęknięć (6--12\,px) wynik nasyca się na poziomie 3--5\,px. Przyczyny są dwie. Maski
+        CRACK500 obrysowują pęknięcie szeroko, z krawędziami, a filtry wykrywają głównie ciemny
+        rdzeń. Ponadto element strukturalny $k=25$ ogranicza szerokość wykrywanej struktury.
+  \item Pomiar w mm względem pomiaru ręcznego wymaga zdjęć z obiektem referencyjnym; potok to
+        obsługuje (parametry \code{--ref-px}, \code{--ref-mm}), ale zdjęć takich jeszcze nie wykonano.
+\end{itemize}
+
+\subsection{Analiza jakościowa -- najlepsze i najgorsze przypadki}
+Rys.~\ref{fig:przypadki} przedstawia trzy najgorsze i trzy najlepsze obrazy testowe dla
+najlepszej konfiguracji (black-hat + las losowy).
+
+% === Rys. 13: figures/fig12_najlepsze_najgorsze.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth,height=0.8\textheight,keepaspectratio]{fig12_najlepsze_najgorsze.png}
+\caption{Trzy najgorsze (górne rzędy) i trzy najlepsze (dolne rzędy) obrazy testowe dla
+konfiguracji black-hat + las losowy. Kolumny: obraz, maska referencyjna, wynik, mapa błędów
+(zielony -- TP, czerwony -- FP, niebieski -- FN).}
+\label{fig:przypadki}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Najgorsze przypadki (F1\,=\,0)} to bardzo cienkie, mało kontrastowe pęknięcia na
+        powierzchni z dużymi ciemnymi ziarnami albo na jasnym, drobnoziarnistym asfalcie. Po
+        zmniejszeniu do 640\,px mają 1--2\,px szerokości, a ich odpowiedź filtra jest podobna do
+        odpowiedzi tekstury, więc klasyfikator odrzuca cały obiekt i maska wynikowa jest pusta.
+        To koszt klasyfikacji obiektów: odrzucenie całego obiektu podnosi precyzję, ale przy
+        słabym pęknięciu traci się cały obraz.
+  \item \textbf{Najlepsze przypadki (F1\,=\,0{,}92--0{,}97)} to wyraźne pęknięcia średniej
+        szerokości na jednorodnym asfalcie. Błędy ograniczają się do pojedynczych pikseli na
+        krawędziach.
+  \item Po korekcie orientacji masek (rozdz.~\ref{sec:orientacja}) najgorsze przypadki wynikają
+        z ograniczeń metody, a nie z błędów danych.
+\end{itemize}
+
+% ======================= 6. PORÓWNANIE KOŃCOWE =======================
+\section{Porównanie wyników}
+Zestawienie końcowe wszystkich konfiguracji zawiera tab.~\ref{tab:final} i rys.~\ref{fig:final}.
+
+\begin{table}[H]
+\centering
+\caption{Porównanie końcowe, CRACK500 test (72 obrazy, maski skorygowane, parametry dostrojone
+na val, tolerancja 2\,px, obraz 640\,px).}
+\label{tab:final}
+\begin{tabular}{clccccc}
+\toprule
+\# & Konfiguracja & F1 domyślne & F1 & Precision & Recall & czas [ms] \\
+\midrule
+1 & black-hat + las losowy        & --      & \textbf{0{,}742} & \textbf{0{,}732} & 0{,}753 & 85 \\
+2 & black-hat + reguła            & --      & 0{,}718 & 0{,}706 & 0{,}730 & 46 \\
+3 & black-hat                     & 0{,}413 & 0{,}638 & 0{,}534 & 0{,}792 & 34 \\
+4 & fuzja Frangi\,$\to$\,black-hat & 0{,}487 & 0{,}584 & 0{,}470 & 0{,}772 & 238 \\
+5 & filtracja liniowa (Zana--Klein) & 0{,}501 & 0{,}560 & 0{,}425 & 0{,}822 & 31 \\
+6 & Frangi                        & 0{,}224 & 0{,}497 & 0{,}639 & 0{,}407 & 209 \\
+7 & Gabor                         & 0{,}253 & 0{,}413 & 0{,}285 & 0{,}751 & 60 \\
+8 & Sauvola (bazowa)              & 0{,}174 & 0{,}205 & 0{,}114 & \textbf{0{,}969} & 88 \\
+9 & Canny (bazowa)                & 0{,}121 & 0{,}135 & 0{,}077 & 0{,}518 & 35 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% === Rys. 14: figures/fig13_porownanie_koncowe.png ===
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig13_porownanie_koncowe.png}
+\caption{Porównanie końcowe na zbiorze testowym CRACK500: F1 dla parametrów domyślnych
+i dostrojonych (lewy), położenie konfiguracji w przestrzeni Precision--Recall z izoliniami F1
+(środkowy) oraz średni czas przetwarzania obrazu 640\,px (prawy).}
+\label{fig:final}
+\end{figure}
+
+% ============================= 7. WNIOSKI ============================
+\section{Wnioski}
+\begin{enumerate}
+  \item \textbf{Jakość danych referencyjnych trzeba weryfikować.} Ok.~15\% masek CRACK500 (wersja
+        z Kaggle) jest obróconych względem zdjęć. Bez korekty F1 black-hat jest zaniżone
+        z 0{,}64 do 0{,}56. Opracowana automatyczna kontrola orientacji (odpowiedź black-hat pod
+        maską dla 8 przekształceń) wykrywa ten problem bez ręcznego przeglądania zbioru.
+  \item \textbf{Metody wzmacniania struktur liniowych wyraźnie przewyższają metody bazowe.}
+        Sauvola i Canny reagują na teksturę kruszywa (precyzja $\le$\,0{,}11). Najlepszą
+        pojedynczą metodą jest \textbf{black-hat}: F1\,=\,0{,}638 i najkrótszy czas (34\,ms).
+  \item \textbf{Parametry dobrane na danych syntetycznych nie przenoszą się na dane rzeczywiste.}
+        Strojenie na zbiorze walidacyjnym poprawiło F1 o 0{,}01--0{,}27. Kluczowe są skala filtra
+        dopasowana do szerokości pęknięć i filtracja krótkich obiektów.
+  \item \textbf{Dodatkowe metody z literatury nie pokonały black-hat po strojeniu.} Filtracja
+        liniowa Zany i Kleina oraz fuzja Frangi\,$\to$\,black-hat były najlepsze przy parametrach
+        domyślnych, ale po strojeniu osiągnęły F1 0{,}56--0{,}58. Kolejny filtr nie rozwiązuje
+        głównego problemu.
+  \item \textbf{Główne źródło błędów to całe fałszywe obiekty} (61\% FP), więc najwięcej dała
+        \textbf{klasyfikacja wykrytych obiektów}: reguła na dwóch cechach -- F1\,=\,0{,}718, las
+        losowy na ośmiu cechach -- F1\,=\,\textbf{0{,}742} (precyzja 0{,}53\,$\to$\,0{,}73).
+        Najbardziej informacyjne cechy to średnia szerokość, średnia odpowiedź filtra,
+        prostoliniowość i kontrast.
+  \item \textbf{Przetwarzanie wstępne należy dobierać do metody.} Black-hat bez niego traci 43\%
+        F1 (najważniejszy jest filtr medianowy), natomiast Frangi działa lepiej bez CLAHE.
+  \item \textbf{Pomiar jest wrażliwy na fałszywe detekcje.} Łączna długość jest przeszacowana
+        (mediana +133\% dla black-hat, +66\% po klasyfikacji obiektów), a szerokość
+        niedoszacowana o 1{,}6--2{,}8\,px wskutek różnicy między ,,szerokim'' obrysem referencji
+        a wykrywanym ciemnym rdzeniem pęknięcia.
+\end{enumerate}
+
+% =================== 8. OGRANICZENIA I DALSZE PRACE ==================
+\section{Ograniczenia i dalsze prace}
+\label{sec:ograniczenia}
+\begin{itemize}
+  \item Najlepsze \code{min\_length} leży na brzegu siatki; szersza siatka może jeszcze poprawić wyniki.
+  \item Najsłabiej wykrywane są cienkie, mało kontrastowe pęknięcia (F1\,=\,0 na kilku obrazach).
+        Proponowane kierunki: analiza w wyższej rozdzielczości dla cienkich struktur,
+        łagodniejszy próg klasyfikatora, gdy na obrazie nie zostałby żaden obiekt, oraz łączenie
+        fragmentów metodą ścieżek minimalnych~\cite{amhaz2016}.
+  \item Wyniki dotyczą asfaltu. Do zrealizowania pozostaje ocena na zbiorach betonowych
+        (CFD~\cite{shi2016}, DeepCrack~\cite{liu2019}), ocena fałszywych alarmów na obrazach bez
+        pęknięć (Concrete Crack Images for Classification) oraz zdjęcia własne z obiektem
+        referencyjnym i ręcznym pomiarem w mm, pozwalające ocenić pomiar względem pomiaru
+        niezależnego. Na tej podstawie zostaną też utworzone rzeczywiste zbiory łatwy, średni
+        i trudny.
+  \item Las losowy uczono na obiektach z konkretnej konfiguracji black-hat: zmiana metody lub
+        jej parametrów wymaga ponownego uczenia. Wykorzystanie scikit-learn wykracza poza stos
+        technologiczny z notatki wstępnej.
+\end{itemize}
+
+% ============================ LITERATURA =============================
+\begin{thebibliography}{99}
+\bibitem{zhang2016} L.~Zhang, F.~Yang, Y.~D.~Zhang, Y.~J.~Zhu,
+  \emph{Road crack detection using deep convolutional neural network},
+  IEEE International Conference on Image Processing (ICIP), 2016, s.~3708--3712.
+\bibitem{yang2019} F.~Yang, L.~Zhang, S.~Yu, D.~Prokhorov, X.~Mei, H.~Ling,
+  \emph{Feature pyramid and hierarchical boosting network for pavement crack detection},
+  IEEE Transactions on Intelligent Transportation Systems, 21(4), 2020, s.~1525--1535.
+\bibitem{frangi1998} A.~F.~Frangi, W.~J.~Niessen, K.~L.~Vincken, M.~A.~Viergever,
+  \emph{Multiscale vessel enhancement filtering}, MICCAI 1998, LNCS 1496, s.~130--137.
+\bibitem{zana2001} F.~Zana, J.-C.~Klein,
+  \emph{Segmentation of vessel-like patterns using mathematical morphology and curvature evaluation},
+  IEEE Transactions on Image Processing, 10(7), 2001, s.~1010--1019.
+\bibitem{canny1986} J.~Canny, \emph{A computational approach to edge detection},
+  IEEE Transactions on Pattern Analysis and Machine Intelligence, 8(6), 1986, s.~679--698.
+\bibitem{sauvola2000} J.~Sauvola, M.~Pietikäinen, \emph{Adaptive document image binarization},
+  Pattern Recognition, 33(2), 2000, s.~225--236.
+\bibitem{otsu1979} N.~Otsu, \emph{A threshold selection method from gray-level histograms},
+  IEEE Transactions on Systems, Man, and Cybernetics, 9(1), 1979, s.~62--66.
+\bibitem{zuiderveld1994} K.~Zuiderveld, \emph{Contrast limited adaptive histogram equalization},
+  w: Graphics Gems IV, Academic Press, 1994, s.~474--485.
+\bibitem{oliveira2013} H.~Oliveira, P.~L.~Correia,
+  \emph{Automatic road crack detection and characterization},
+  IEEE Transactions on Intelligent Transportation Systems, 14(1), 2013, s.~155--168.
+\bibitem{shi2016} Y.~Shi, L.~Cui, Z.~Qi, F.~Meng, Z.~Chen,
+  \emph{Automatic road crack detection using random structured forests},
+  IEEE Transactions on Intelligent Transportation Systems, 17(12), 2016, s.~3434--3445.
+\bibitem{breiman2001} L.~Breiman, \emph{Random forests}, Machine Learning, 45(1), 2001, s.~5--32.
+\bibitem{amhaz2016} R.~Amhaz, S.~Chambon, J.~Idier, V.~Baltazart,
+  \emph{Automatic crack detection on two-dimensional pavement images: an algorithm based on
+  minimal path selection}, IEEE Transactions on Intelligent Transportation Systems, 17(10), 2016,
+  s.~2718--2729.
+\bibitem{liu2019} Y.~Liu, J.~Yao, X.~Lu, R.~Xie, L.~Li,
+  \emph{DeepCrack: A deep hierarchical feature learning architecture for crack segmentation},
+  Neurocomputing, 338, 2019, s.~139--153.
+\end{thebibliography}
+
+\end{document}
