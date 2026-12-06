@@ -16,6 +16,8 @@ METHOD_COLORS = {
     "gabor": "#00b894",
     "canny": "#f2a600",
     "sauvola": "#ee7fac",
+    "linear_blackhat": "#008a17",
+    "fusion": "#6a4ce2",
 }
 _EXTRA = ["#008a17", "#6a4ce2", "#ec4647"]
 

@@ -13,10 +13,14 @@
   },
   "threshold": "hysteresis",
   "high": null,
-  "high_pct": 98,
+  "high_pct": 98.0,
   "low_ratio": 0.7,
   "min_area": 30,
   "min_elongation": 5.0,
-  "min_length": 100,
-  "max_gap": 5.0
+  "min_length": 150,
+  "max_gap": 5.0,
+  "object_filter": null,
+  "object_rule": {},
+  "object_model": null,
+  "object_threshold": null
 }

@@ -1,0 +1,31 @@
+{
+  "method": "blackhat",
+  "method_params": {
+    "ksizes": [
+      25
+    ]
+  },
+  "preproc": {
+    "illumination": "gaussian",
+    "illum_sigma": 25.0,
+    "clahe": true,
+    "clahe_clip": 2.0,
+    "clahe_tile": 8,
+    "median_ksize": 3
+  },
+  "threshold": "hysteresis",
+  "high": null,
+  "high_pct": 98.0,
+  "low_ratio": 0.7,
+  "min_area": 30,
+  "min_elongation": 5.0,
+  "min_length": 150,
+  "max_gap": 5.0,
+  "object_filter": "rule",
+  "object_rule": {
+    "width_mean": 3.6124440773625164,
+    "resp_mean": 0.7578447818756103
+  },
+  "object_model": null,
+  "object_threshold": null
+}

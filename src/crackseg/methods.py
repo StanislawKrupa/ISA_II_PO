@@ -65,6 +65,46 @@ def gabor(gray: np.ndarray, wavelengths=(4, 7, 10), n_orient: int = 8, aspect: f
     return normalize_response(np.clip(resp, 0, None))
 
 
+def _line_se(length: int, theta: float) -> np.ndarray:
+    """Liniowy element strukturalny o długości ``length`` px i kącie ``theta``."""
+    k = np.zeros((length, length), np.uint8)
+    c = length // 2
+    dx, dy = np.cos(theta) * c, np.sin(theta) * c
+    cv2.line(k, (int(round(c - dx)), int(round(c - dy))), (int(round(c + dx)), int(round(c + dy))), 1, 1)
+    return k
+
+
+def linear_blackhat(gray: np.ndarray, length: int = 15, n_orient: int = 12, ksize: int = 25) -> np.ndarray:
+    """Filtracja liniowymi elementami strukturalnymi (Zana & Klein, 2001), wersja dla ciemnych struktur.
+
+    Minimum po orientacjach zamknięć odcinkiem długości ``length``: ciemne ziarno (mniejsze
+    niż odcinek w każdym kierunku) zostaje wypełnione, a pęknięcie przetrwa w zamknięciu
+    odcinkiem równoległym do niego. Na tak "oczyszczonym" obrazie liczymy black-hat.
+    """
+    clo = np.full(gray.shape, 255, np.uint8)
+    for i in range(n_orient):
+        clo = np.minimum(clo, cv2.morphologyEx(gray, cv2.MORPH_CLOSE, _line_se(int(length), np.pi * i / n_orient)))
+    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(ksize) | 1, int(ksize) | 1))
+    return normalize_response(cv2.morphologyEx(clo, cv2.MORPH_BLACKHAT, se).astype(np.float32))
+
+
+def fusion(gray: np.ndarray, seed_sigmas=(2, 3, 4, 6), seed_pct: float = 99.5, ksizes=(25,),
+           grow_pct: float = 97.0, low_ratio: float = 0.7) -> np.ndarray:
+    """Fuzja metod (rozrost z ziaren): piksele Frangiego o najwyższej odpowiedzi (wysoka
+    precyzja) są ziarnami, które rozrastamy rekonstrukcją morfologiczną w obrębie maski
+    black-hat (wysoka czułość). Obiekty black-hat bez żadnego ziarna są odrzucane."""
+    from skimage.morphology import reconstruction
+
+    from .postprocess import binarize
+
+    fr = frangi(gray, sigmas=seed_sigmas)
+    region = binarize(blackhat(gray, ksizes=ksizes), "hysteresis", None, low_ratio, grow_pct)
+    seeds = (fr > np.percentile(fr, seed_pct)) & region
+    if not seeds.any():
+        return np.zeros_like(region)
+    return reconstruction(seeds.astype(np.uint8), region.astype(np.uint8), method="dilation").astype(bool)
+
+
 # --------------------------------------------------------------- metody bazowe
 
 def canny(gray: np.ndarray, high_pct: float = 98.0, low_ratio: float = 0.4, close_ksize: int = 3) -> np.ndarray:
@@ -94,4 +134,7 @@ METHODS: dict[str, tuple[Callable[..., np.ndarray], str]] = {
     "gabor": (gabor, "response"),
     "canny": (canny, "binary"),
     "sauvola": (sauvola, "binary"),
+    # metody dodatkowe (literatura): filtracja liniowa i fuzja
+    "linear_blackhat": (linear_blackhat, "response"),
+    "fusion": (fusion, "binary"),
 }

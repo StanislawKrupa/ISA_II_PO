@@ -25,6 +25,11 @@ class PipelineConfig:
     min_elongation: float = 5.0
     min_length: float = 25.0
     max_gap: float = 5.0
+    # klasyfikacja obiektów po segmentacji (patrz objects.py): None | "rule" | "rf"
+    object_filter: str | None = None
+    object_rule: dict = field(default_factory=dict)   # np. {"resp_mean": 0.8}
+    object_model: str | None = None                   # ścieżka do modelu RF (pickle)
+    object_threshold: float | None = None             # próg prawdopodobieństwa RF (None = z modelu)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -48,6 +53,8 @@ class PipelineConfig:
             return replace(self, preproc=replace(self.preproc, **{rest: value}))
         if head == "method_params":
             return replace(self, method_params={**self.method_params, rest: value})
+        if head == "object_rule":
+            return replace(self, object_rule={**self.object_rule, rest: value})
         raise ValueError(f"Nieznany parametr: {path}")
 
 
@@ -90,6 +97,14 @@ def run_pipeline(image: np.ndarray, cfg: PipelineConfig | None = None) -> Pipeli
     t = time.perf_counter()
     mask = postprocess(raw, cfg.min_area, cfg.min_elongation, cfg.max_gap, cfg.min_length)
     times["postproc"] = time.perf_counter() - t
+
+    if cfg.object_filter:
+        from .objects import filter_objects_by_class
+
+        t = time.perf_counter()
+        mask = filter_objects_by_class(mask, gray, response, cfg.object_filter, cfg.object_rule,
+                                       cfg.object_model, cfg.object_threshold)
+        times["objects"] = time.perf_counter() - t
     return PipelineResult(gray, response, raw, mask, times)
 
 

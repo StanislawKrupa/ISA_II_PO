@@ -28,7 +28,7 @@ def evaluate(samples: list[Sample], configs: dict[str, PipelineConfig], tol: flo
     it = tqdm(samples, desc="obrazy", disable=not progress)
     for s in it:
         img = imread(s.image)
-        gt = load_mask(s.mask, img.shape[:2])
+        gt = s.load_gt(img.shape[:2])
         img, f = resize_max_side(img, max_side)
         gt, _ = resize_max_side(gt, max_side, is_mask=True)
         mm_per_px = s.mm_per_px / f if s.mm_per_px else None

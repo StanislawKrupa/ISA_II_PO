@@ -12,9 +12,10 @@ nie ma sieci neuronowych. Porównujemy w nim 5 metod wzmacniania struktur liniow
 | Etap | Implementacja | Plik |
 |---|---|---|
 | Przetwarzanie wstępne | skala szarości → korekcja oświetlenia (Gauss / zamknięcie) → CLAHE → mediana | [preprocessing.py](src/crackseg/preprocessing.py) |
-| Wzmocnienie | **black-hat**, **Frangi** (Hessian, wiele skal), **bank Gabora**; bazowe: **Canny**, **Sauvola** | [methods.py](src/crackseg/methods.py) |
+| Wzmocnienie | **black-hat**, **Frangi** (Hessian, wiele skal), **bank Gabora**; bazowe: **Canny**, **Sauvola**; dodatkowe: **filtracja liniowa** (Zana & Klein 2001), **fuzja** Frangi → black-hat | [methods.py](src/crackseg/methods.py) |
 | Binaryzacja | histereza (domyślnie) / Otsu; próg górny = max(Otsu, percentyl 98) | [postprocess.py](src/crackseg/postprocess.py) |
 | Post-processing | łączenie przerw (końce szkieletu, ≤ 5 px), usuwanie małych, krótkich i niewydłużonych obiektów (wydłużenie = L²/pole) | [postprocess.py](src/crackseg/postprocess.py) |
+| Klasyfikacja obiektów (opcjonalna) | 8 cech obiektu (szerokość, odpowiedź filtra, prostoliniowość, kontrast…); **reguła** progowa albo **las losowy** | [objects.py](src/crackseg/objects.py) |
 | Pomiar | długość ze szkieletu (kroki 1 / √2), szerokość = 2·EDT − 1 na szkielecie | [measure.py](src/crackseg/measure.py) |
 | Ocena | P, R, F1, IoU z tolerancją 2 px, IoU ścisłe, odsetek fałszywych alarmów, czas, błąd pomiaru | [metrics.py](src/crackseg/metrics.py), [experiments.py](src/crackseg/experiments.py) |
 
@@ -92,26 +93,35 @@ Potem ręcznie przypiszcie obrazy do poziomów trudności.
 ### CRACK500 (Kaggle) – szybki start
 
 ```bash
-uv run python scripts/get_crack500.py                         # pobranie + data/splits/crack500_test.csv (72 obrazy)
-uv run python scripts/get_crack500.py --split val --limit 25  # zbiór do strojenia parametrów
+uv run python scripts/get_crack500.py                         # test (72 obrazy) -> data/splits/crack500_test.csv
+uv run python scripts/get_crack500.py --split val --limit 25  # strojenie parametrów
+uv run python scripts/get_crack500.py --split train           # uczenie klasyfikatora obiektów
 uv run crackseg evaluate --splits data/splits/crack500_test.csv     --configs configs/crack500/*.json --max-side 640 --save-vis --out results/crack500_test
 ```
 
-Zdjęcia CRACK500 mają 2560×1440 px, dlatego `--max-side 640` zmniejsza je razem z maskami.
-Parametry w [configs/crack500/](configs/crack500/) dobrano na podzbiorze **val** (25 obrazów).
-Na zbiorze **test** nie stroiliśmy niczego.
+Pełne badanie z wykresami i wnioskami: [notebooks/demo_realdata.ipynb](notebooks/demo_realdata.ipynb).
+Notatnik dobiera parametry na *val* i zapisuje je do [configs/crack500/](configs/crack500/). Model lasu losowego
+(`models/`, poza repozytorium) jest uczony na *train*. Na zbiorze *test* nie stroiliśmy niczego.
 
-Wyniki na teście CRACK500 (72 obrazy, 640 px, tolerancja 2 px, metryki micro):
+> **Uwaga – błędne maski w CRACK500.** Ok. 15% masek w wersji z Kaggle jest obróconych względem zdjęć
+> (o 180°, pojedyncze o 90°), prawdopodobnie przez utracony znacznik orientacji EXIF. Skrypt `get_crack500.py` wykrywa
+> to automatycznie ([datacheck.py](src/crackseg/datacheck.py)) i zapisuje korektę w kolumnie `mask_transform` pliku CSV.
+> Przypadki niejednoznaczne trafiają do `results/datacheck/`. `load_mask` nie rozciąga już maski o innych
+> proporcjach niż obraz, tylko zgłasza błąd.
 
-| metoda | Precision | Recall | F1 | IoU_tol | czas [s] |
-|---|---|---|---|---|---|
-| black-hat | 0.413 | 0.715 | **0.524** | 0.351 | 0.030 |
-| Frangi | 0.561 | 0.353 | 0.434 | 0.267 | 0.180 |
-| Gabor | 0.236 | 0.682 | 0.351 | 0.214 | 0.052 |
-| Sauvola | 0.101 | 0.910 | 0.181 | 0.094 | 0.078 |
-| Canny | 0.071 | 0.514 | 0.125 | 0.078 | 0.031 |
+Wyniki na teście CRACK500 (72 obrazy, maski skorygowane, 640 px, tolerancja 2 px, metryki micro):
 
-Przed strojeniem (parametry domyślne) F1 wynosiło 0.36 dla black-hat i 0.20 dla Frangiego.
+| konfiguracja | Precision | Recall | F1 | czas [ms] |
+|---|---|---|---|---|
+| **black-hat + las losowy** | **0.732** | 0.753 | **0.742** | 85 |
+| black-hat + reguła | 0.706 | 0.730 | 0.718 | 46 |
+| black-hat | 0.534 | 0.792 | 0.638 | 34 |
+| fuzja Frangi → black-hat | 0.470 | 0.772 | 0.584 | 238 |
+| filtracja liniowa (Zana–Klein) | 0.425 | 0.822 | 0.560 | 31 |
+| Frangi | 0.639 | 0.407 | 0.497 | 209 |
+| Gabor | 0.285 | 0.751 | 0.413 | 60 |
+| Sauvola | 0.114 | **0.969** | 0.205 | 88 |
+| Canny | 0.077 | 0.518 | 0.135 | 35 |
 
 ## Wyniki
 

@@ -5,6 +5,10 @@
 
 Dane trafiają do pamięci podręcznej kagglehub (~/.cache/kagglehub); CSV zawiera ścieżki
 względne od katalogu data/splits/.
+
+Część masek CRACK500 jest obrócona względem zdjęć (180° lub 90°). Skrypt wykrywa to
+automatycznie (crackseg.datacheck) i zapisuje korektę w kolumnie ``mask_transform``;
+raport trafia do results/datacheck/. Wyłączenie: --no-orientation-check.
 """
 
 import argparse
@@ -22,6 +26,7 @@ def main():
     ap.add_argument("--split", default="test", choices=["train", "val", "test"])
     ap.add_argument("--limit", type=int)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--no-orientation-check", action="store_true")
     args = ap.parse_args()
 
     base = Path(kagglehub.dataset_download("sj26717/crack500")) / "CRACK500"
@@ -37,7 +42,24 @@ def main():
         rows.append({"image": rel(img), "mask": rel(mask)})
     if args.limit:
         rows = rows[: args.limit]
-    pd.DataFrame(rows).assign(mm_per_px="", manual_length="", manual_width="").to_csv(out, index=False)
+    df = pd.DataFrame(rows).assign(mm_per_px="", manual_length="", manual_width="", mask_transform="")
+    df.to_csv(out, index=False)
+
+    if not args.no_orientation_check:
+        from crackseg.datacheck import check_mask_orientation
+        from crackseg.io import load_split
+
+        rep = check_mask_orientation(load_split(out))
+        df["mask_transform"] = rep["suggested"].values
+        df.to_csv(out, index=False)
+        rep_dir = ROOT / "results" / "datacheck"
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        rep.to_csv(rep_dir / f"crack500_{args.split}_orientation.csv", index=False)
+        fixed = rep[rep.suggested != ""]
+        print(f"Kontrola orientacji masek: poprawiono {len(fixed)}/{len(rep)} "
+              f"({fixed.suggested.value_counts().to_dict()}), do ręcznego sprawdzenia: {int(rep.needs_review.sum())}")
+        if rep.needs_review.any():
+            print(rep[rep.needs_review].to_string(index=False))
     print(f"Zapisano {len(rows)} obrazów do {out}")
 
 

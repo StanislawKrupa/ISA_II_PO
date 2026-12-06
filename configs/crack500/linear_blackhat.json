@@ -1,0 +1,26 @@
+{
+  "method": "linear_blackhat",
+  "method_params": {
+    "length": 15
+  },
+  "preproc": {
+    "illumination": "gaussian",
+    "illum_sigma": 25.0,
+    "clahe": true,
+    "clahe_clip": 2.0,
+    "clahe_tile": 8,
+    "median_ksize": 3
+  },
+  "threshold": "hysteresis",
+  "high": null,
+  "high_pct": 98.0,
+  "low_ratio": 0.7,
+  "min_area": 30,
+  "min_elongation": 5.0,
+  "min_length": 150,
+  "max_gap": 5.0,
+  "object_filter": null,
+  "object_rule": {},
+  "object_model": null,
+  "object_threshold": null
+}

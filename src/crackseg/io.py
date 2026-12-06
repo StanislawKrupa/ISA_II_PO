@@ -41,8 +41,27 @@ def imwrite(path: str | Path, img: np.ndarray) -> None:
     buf.tofile(str(path))
 
 
-def load_mask(path: str | Path | None, shape: tuple[int, int] | None = None) -> np.ndarray:
+# korekty orientacji maski względem zdjęcia (kolumna ``mask_transform`` w CSV)
+MASK_TRANSFORMS = {
+    "": lambda m: m,
+    "id": lambda m: m,
+    "rot90": lambda m: np.rot90(m, 1),     # 90° przeciwnie do ruchu wskazówek zegara
+    "rot180": lambda m: np.rot90(m, 2),
+    "rot270": lambda m: np.rot90(m, 3),
+    "fliplr": np.fliplr,
+    "flipud": np.flipud,
+    "transpose": lambda m: m.T,
+    "antitranspose": lambda m: np.rot90(m, 2).T,
+}
+
+
+def load_mask(path: str | Path | None, shape: tuple[int, int] | None = None,
+              transform: str | None = None) -> np.ndarray:
     """Wczytuje maskę referencyjną jako tablicę bool (True = pęknięcie).
+
+    ``transform`` – korekta orientacji (patrz ``MASK_TRANSFORMS``); w CRACK500 część masek
+    jest obrócona względem zdjęć. Maska o innych proporcjach niż obraz NIE jest
+    rozciągana – zgłaszany jest błąd (wcześniej taka maska była po cichu zniekształcana).
 
     - ``None`` / pusta ścieżka -> maska pusta (obraz bez pęknięć, np. Kaggle "Negative");
     - ``.mat`` (CrackForest): pole ``groundTruth.Segmentation`` (1 = tło, 2 = pęknięcie);
@@ -64,9 +83,14 @@ def load_mask(path: str | Path | None, shape: tuple[int, int] | None = None) -> 
         mask = m > 127
         if mask.mean() > 0.5:
             mask = ~mask
+    mask = np.ascontiguousarray(MASK_TRANSFORMS[transform or ""](mask))
     if shape is not None and mask.shape != tuple(shape):
-        mask = cv2.resize(mask.astype(np.uint8), (shape[1], shape[0]),
-                          interpolation=cv2.INTER_NEAREST).astype(bool)
+        (mh, mw), (h, w) = mask.shape, shape
+        if abs(mh / mw - h / w) > 0.01 * (h / w):
+            raise ValueError(f"Maska {path.name} ma wymiary {mask.shape}, a obraz {tuple(shape)} – "
+                             "inna orientacja/proporcje. Ustaw kolumnę mask_transform w CSV "
+                             "(np. rot90) lub sprawdź dane poleceniem check_mask_orientation.")
+        mask = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
     return mask
 
 
@@ -100,6 +124,11 @@ class Sample:
     mm_per_px: float | None = None
     manual_length: float | None = None  # mm jeśli podano mm_per_px, inaczej px
     manual_width: float | None = None
+    mask_transform: str = ""  # korekta orientacji maski, np. "rot180"
+
+    def load_gt(self, shape: tuple[int, int]) -> np.ndarray:
+        """Maska referencyjna dopasowana do obrazu o wymiarach ``shape`` (z korektą orientacji)."""
+        return load_mask(self.mask, shape, self.mask_transform)
 
 
 def _stem_key(p: Path) -> str:
@@ -181,5 +210,6 @@ def load_split(csv_path: str | Path, split: str | None = None) -> list[Sample]:
             mm_per_px=_opt_float(row.get("mm_per_px")),
             manual_length=_opt_float(row.get("manual_length")),
             manual_width=_opt_float(row.get("manual_width")),
+            mask_transform=row.get("mask_transform", "").strip(),
         ))
     return samples

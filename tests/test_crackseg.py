@@ -84,3 +84,37 @@ def test_config_with_param():
     cfg = PipelineConfig().with_param("preproc.clahe_clip", 3.0).with_param("method_params.sigmas", (1, 2))
     assert cfg.preproc.clahe_clip == 3.0 and cfg.method_params["sigmas"] == (1, 2)
     assert PipelineConfig().preproc.clahe_clip == 2.0
+
+
+def test_mask_transform_and_no_stretch(tmp_path):
+    m = np.zeros((20, 40), bool); m[2, :10] = True
+    p = tmp_path / "m.png"; imwrite(p, m)
+    assert load_mask(p, (20, 40), "rot180")[17, 35]
+    assert load_mask(p, (40, 20), "rot90").shape == (40, 20)
+    with pytest.raises(ValueError):
+        load_mask(p, (40, 20))  # inna orientacja -> błąd zamiast rozciągania
+    assert load_mask(p, (10, 20)).shape == (10, 20)  # te same proporcje -> skalowanie dozwolone
+
+
+@pytest.mark.parametrize("method", ["linear_blackhat", "fusion"])
+def test_extra_methods(method):
+    img, gt = make_crack_image(seed=3, difficulty="easy")
+    res = run_pipeline(img, PipelineConfig(method=method))
+    assert segmentation_metrics(res.mask, gt)["f1"] > 0.6
+
+
+def test_object_rule_removes_weak_objects():
+    from crackseg.objects import object_features, apply_rule, keep_objects
+    gray = np.full((80, 120), 200, np.uint8)
+    resp = np.zeros((80, 120), np.float32)
+    m = np.zeros((80, 120), bool)
+    m[20:23, 10:110] = True; resp[20:23, 10:110] = 0.95   # silny obiekt
+    m[60:62, 10:80] = True; resp[60:62, 10:80] = 0.4      # słaby obiekt
+    gray[m] = 80
+    labels, feats = object_features(m, gray, resp)
+    assert len(feats) == 2
+    out = keep_objects(labels, apply_rule(feats, {"resp_mean": 0.8}))
+    assert out[21, 50] and not out[61, 50]
+    cfg = PipelineConfig(method="blackhat", object_filter="rule", object_rule={"resp_mean": 0.5})
+    img, _ = make_crack_image(seed=3, difficulty="easy")
+    assert run_pipeline(img, cfg).mask.dtype == bool
